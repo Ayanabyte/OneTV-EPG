@@ -1,0 +1,62 @@
+name: EPG artwork
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'output/**'
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Regenerar ahora, sin esperar 23 horas'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: epg-main
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m unittest -v
+  publish:
+    needs: test
+    # Public distribution of the generated feed requires the source owner's
+    # express authorization. Keep this disabled unless permission is obtained.
+    if: github.ref == 'refs/heads/main' && vars.SINCROGUIA_PUBLICATION_AUTHORIZED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Generate XMLTV when due
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: |
+          set -euo pipefail
+          if [[ "$FORCE" == "true" ]]; then
+            python3 build_epg.py --output output --force
+          else
+            python3 build_epg.py --output output
+          fi
+          test -s output/epg.xml.gz
+          test -s output/status.json
+          gzip -t output/epg.xml.gz
+      - name: Publish new validated feed to main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f output/epg.xml.gz output/status.json
+          if git diff --cached --quiet; then
+            echo "La fuente no necesita actualizarse."
+            exit 0
+          fi
+          git commit -m "Update validated XMLTV artwork feed"
+          git push origin HEAD:main

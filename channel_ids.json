@@ -1,0 +1,232 @@
+[
+  {
+    "id": "La1.es",
+    "name": "La 1",
+    "slug": "la-1"
+  },
+  {
+    "id": "La2.es",
+    "name": "La 2",
+    "slug": "la-2"
+  },
+  {
+    "id": "24h.es",
+    "name": "Canal 24 Horas",
+    "slug": "canal-24-horas"
+  },
+  {
+    "id": "Clan.es",
+    "name": "Clan",
+    "slug": "clan-tve"
+  },
+  {
+    "id": "Tdp.es",
+    "name": "Teledeporte",
+    "slug": "teledeporte"
+  },
+  {
+    "id": "Antena3.es",
+    "name": "Antena 3",
+    "slug": "antena-3"
+  },
+  {
+    "id": "LaSexta.es",
+    "name": "laSexta",
+    "slug": "lasexta"
+  },
+  {
+    "id": "Neox.es",
+    "name": "Neox",
+    "slug": "neox"
+  },
+  {
+    "id": "Nova.es",
+    "name": "Nova",
+    "slug": "nova"
+  },
+  {
+    "id": "Mega.es",
+    "name": "Mega",
+    "slug": "mega"
+  },
+  {
+    "id": "Atreseries.es",
+    "name": "Atreseries",
+    "slug": "atreseries"
+  },
+  {
+    "id": "Telecinco.es",
+    "name": "Telecinco",
+    "slug": "telecinco"
+  },
+  {
+    "id": "Cuatro.es",
+    "name": "Cuatro",
+    "slug": "cuatro"
+  },
+  {
+    "id": "FDF.es",
+    "name": "Factoría de Ficción",
+    "slug": "fdf-telecinco"
+  },
+  {
+    "id": "Boing.es",
+    "name": "Boing",
+    "slug": "boing"
+  },
+  {
+    "id": "Divinity.es",
+    "name": "Divinity",
+    "slug": "divinity"
+  },
+  {
+    "id": "Energy.es",
+    "name": "Energy",
+    "slug": "energy"
+  },
+  {
+    "id": "BeMad.es",
+    "name": "Be Mad",
+    "slug": "be-mad"
+  },
+  {
+    "id": "Trece.es",
+    "name": "TRECE",
+    "slug": "trece"
+  },
+  {
+    "id": "DMax.es",
+    "name": "DMAX",
+    "slug": "dmax"
+  },
+  {
+    "id": "DKiss.es",
+    "name": "DKISS",
+    "slug": "dkiss"
+  },
+  {
+    "id": "Ten.es",
+    "name": "TEN",
+    "slug": "ten"
+  },
+  {
+    "id": "Paramount.es",
+    "name": "Paramount Network",
+    "slug": "paramount-network"
+  },
+  {
+    "id": "RMTV.es",
+    "name": "Real Madrid TV",
+    "slug": "real-madrid-tv"
+  },
+  {
+    "id": "GolPlay.es",
+    "name": "Gol Play",
+    "slug": "gol-play"
+  },
+  {
+    "id": "Squirrel.es",
+    "name": "Squirrel",
+    "slug": "squirrel"
+  },
+  {
+    "id": "Squirrel2.es",
+    "name": "Squirrel 2",
+    "slug": "squirrel-2"
+  },
+  {
+    "id": "Veo7.es",
+    "name": "Veo 7",
+    "slug": "veo7"
+  },
+  {
+    "id": "TV3.cat",
+    "name": "TV3",
+    "slug": "tv3"
+  },
+  {
+    "id": "3CatInfo.cat",
+    "name": "3/24",
+    "slug": "3catinfo"
+  },
+  {
+    "id": "SX3.cat",
+    "name": "SX3 / Super3",
+    "slug": "sx3-33"
+  },
+  {
+    "id": "El33.cat",
+    "name": "Canal 33",
+    "slug": "33"
+  },
+  {
+    "id": "Esport3.cat",
+    "name": "Esport3",
+    "slug": "esport-3"
+  },
+  {
+    "id": "beteve.cat",
+    "name": "betevé",
+    "slug": "beteve"
+  },
+  {
+    "id": "IB3.cat",
+    "name": "IB3 Global",
+    "slug": "ib3"
+  },
+  {
+    "id": "MPlus.es",
+    "name": "Movistar Plus+",
+    "slug": "movistar-plus"
+  },
+  {
+    "id": "EstrenosM.es",
+    "name": "Estrenos por M+",
+    "slug": "estrenos-por-m"
+  },
+  {
+    "id": "AccionM.es",
+    "name": "Acción por M+",
+    "slug": "accion-por-m"
+  },
+  {
+    "id": "ComediaM.es",
+    "name": "Comedia por M+",
+    "slug": "comedia-por-m"
+  },
+  {
+    "id": "DramaM.es",
+    "name": "Drama por M+",
+    "slug": "drama-por-m"
+  },
+  {
+    "id": "CineEspanolM.es",
+    "name": "Cine Español por M+",
+    "slug": "cine-espanol-por-m"
+  },
+  {
+    "id": "ClasicosM.es",
+    "name": "Clásicos por M+",
+    "slug": "clasicos-por-m"
+  },
+  {
+    "id": "OriginalesM.es",
+    "name": "Originales por M+",
+    "slug": "originales-por-m"
+  },
+  {
+    "id": "DocumentalesM.es",
+    "name": "Documentales por M+",
+    "slug": "documentales-por-m"
+  },
+  {
+    "id": "LaLigaM.es",
+    "name": "LaLiga TV por M+",
+    "slug": "m-laliga-tv"
+  },
+  {
+    "id": "PopUp1M.es",
+    "name": "Pop Up 1 por M+",
+    "slug": "pop-up-1-por-m"
+  }
+]

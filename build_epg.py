@@ -1,0 +1,342 @@
+"""Generate a personal XMLTV artwork feed from the public Sincroguía schedule.
+
+Only publish the resulting data with the source owner's express authorization.
+No image binaries are copied or rehosted. Only the original image URLs are kept.
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import urllib.robotparser
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+BASE = Path(__file__).resolve().parent
+ORIGIN = "https://sincroguia-tv.expansion.com"
+CATALOG = ORIGIN + "/programacion-tv-canales"
+TZ = ZoneInfo("Europe/Madrid")
+INTERVAL = timedelta(hours=23)
+USER_AGENT = "OneTV-EPG/1.0 (personal XMLTV artwork reader)"
+VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
+PLACEHOLDER = re.compile(r"sincroguia_sinfoto|no[-_]?image|placeholder", re.I)
+
+
+@dataclass
+class Node:
+    tag: str
+    attrs: dict[str, str] = field(default_factory=dict)
+    children: list[Node | str] = field(default_factory=list)
+
+    def has(self, name):
+        return name in self.attrs.get("class", "").split()
+
+    def walk(self):
+        yield self
+        for child in self.children:
+            if isinstance(child, Node):
+                yield from child.walk()
+
+    def first(self, predicate):
+        return next((node for node in self.walk() if predicate(node)), None)
+
+    def text(self):
+        return " ".join(
+            part for child in self.children
+            if (part := child.text() if isinstance(child, Node) else child.strip())
+        )
+
+
+class Document(HTMLParser):
+    def __init__(self, html):
+        super().__init__(convert_charrefs=True)
+        self.root = Node("document")
+        self.stack = [self.root]
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        node = Node(tag, {k: v or "" for k, v in attrs})
+        self.stack[-1].children.append(node)
+        if tag not in VOID:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag, attrs):
+        self.stack[-1].children.append(Node(tag, {k: v or "" for k, v in attrs}))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i].tag == tag:
+                del self.stack[i:]
+                return
+
+    def handle_data(self, data):
+        if self.stack[-1].tag not in ("script", "style"):
+            self.stack[-1].children.append(data)
+
+
+def clean(text):
+    return " ".join(text.split())
+
+
+def original_ids():
+    return {entry["slug"]: entry for entry in json.loads((BASE / "channel_ids.json").read_text())}
+
+
+def discover_channels(html, existing=None):
+    """Use only the site's actual channel-grid links; preserve original IDs."""
+    existing = existing if existing is not None else original_ids()
+    grid = Document(html).root.first(lambda n: n.attrs.get("id") == "channel-grid")
+    if grid is None:
+        raise ValueError("No se encontró el catálogo de canales")
+    channels = {}
+    for link in grid.walk():
+        if link.tag != "a":
+            continue
+        url = urllib.parse.urljoin(CATALOG, link.attrs.get("href", ""))
+        parsed = urllib.parse.urlsplit(url)
+        m = re.fullmatch(r"/programacion/([a-z0-9][a-z0-9-]*)/?", parsed.path)
+        if parsed.scheme != "https" or parsed.netloc != urllib.parse.urlsplit(ORIGIN).netloc or not m:
+            continue
+        slug = m[1]
+        name = clean(link.text()) or re.sub(r"^Programación\s+", "", link.attrs.get("title", "")).strip()
+        if not name or slug in channels:
+            continue
+        old = existing.get(slug)
+        channels[slug] = {"id": old["id"] if old else slug + ".sincro",
+                          "name": old["name"] if old else name,
+                          "catalog_name": name, "slug": slug,
+                          "url": ORIGIN + "/programacion/" + slug}
+    if not channels:
+        raise ValueError("Catálogo vacío")
+    return list(channels.values())
+
+
+def image_url(value):
+    url = urllib.parse.urljoin(ORIGIN, value.strip()) if value else ""
+    parsed = urllib.parse.urlsplit(url)
+    return url if parsed.scheme == "https" and parsed.netloc and not PLACEHOLDER.search(url) else ""
+
+
+def srcset_best(value):
+    choices = []
+    for item in value.split(","):
+        parts = item.strip().split()
+        if not parts:
+            continue
+        url = image_url(parts[0])
+        if url:
+            width = re.fullmatch(r"(\d+)w", parts[-1])
+            choices.append((int(width[1]) if width else 0, url))
+    # Prefer a 680–1000px variant over the original multi-megabyte file.
+    suitable = [item for item in choices if 680 <= item[0] <= 1000]
+    return max(suitable or choices, default=(0, ""))[1]
+
+
+def get_images(event):
+    """Site uses Event meta image (portrait) and event cover (landscape).
+    Preserve distinct URLs; actual orientation is also checked in One.tv.
+    """
+    meta = event.first(lambda n: n.tag == "meta" and n.attrs.get("itemprop") == "image")
+    poster = image_url(meta.attrs.get("content", "")) if meta else ""
+    block = event.first(lambda n: n.has("m-program__image"))
+    search = block or event
+    cover = search.first(lambda n: n.tag == "img" and n.has("m-program__image-cover"))
+    source = search.first(lambda n: n.tag == "source" and bool(n.attrs.get("srcset")))
+    fanart = srcset_best(source.attrs["srcset"]) if source else ""
+    original = image_url(cover.attrs.get("src", "")) if cover else ""
+    fanart = fanart or original
+    if poster and poster in (original, fanart):
+        # If both fields refer to the same image, never claim two formats.
+        return [("unknown", fanart or poster)]
+    return [(kind, url) for kind, url in (("poster", poster), ("fanart", fanart)) if url]
+
+
+def parse_timestamp(node):
+    if node is None:
+        return None
+    value = node.attrs.get("content") or node.attrs.get("datetime") or ""
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return dt.astimezone(TZ) if dt.tzinfo else None
+    except ValueError:
+        return None
+
+
+def parse_schedule(html, channel):
+    root = Document(html).root
+    scope = root.first(lambda n: n.attrs.get("id") == "eventListContainer")
+    if scope is None:
+        return "", []
+    events = []
+    seen = set()
+    for event in scope.walk():
+        if not event.has("m-program"):
+            continue
+        title = event.first(lambda n: n.has("m-program__title") or n.has("m-program__name"))
+        start = parse_timestamp(event.first(lambda n: n.attrs.get("itemprop") == "startDate"))
+        stop = parse_timestamp(event.first(lambda n: n.attrs.get("itemprop") == "endDate"))
+        if not title or not start or not stop or stop <= start:
+            continue
+        title = clean(title.text())
+        if not title or start in seen:
+            continue
+        seen.add(start)
+        events.append({"channel": channel["id"], "title": title, "start": start,
+                       "stop": stop, "images": get_images(event)})
+    events.sort(key=lambda event: event["start"])
+    icon = root.first(lambda n: n.tag == "img" and "/channels/" in n.attrs.get("src", ""))
+    return image_url(icon.attrs.get("src", "")) if icon else "", events
+
+
+class Fetcher:
+    """Sequential requests, no access-control bypass; stop on a site-wide denial."""
+    def __init__(self, delay=1.0):
+        self.delay = max(1.0, delay)
+        self.robots = urllib.robotparser.RobotFileParser()
+        try:
+            txt = self._fetch(ORIGIN + "/robots.txt", max_bytes=1024 * 1024)
+            self.robots.parse(txt.splitlines())
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                self.robots.parse([])
+            else:
+                raise
+        self.delay = max(self.delay, self.robots.crawl_delay(USER_AGENT) or 0)
+
+    def _fetch(self, url, max_bytes=8 * 1024 * 1024):
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
+                                        "Accept-Language": "es-ES,es;q=0.9"})
+        try:
+            with urllib.request.urlopen(request, timeout=25) as response:
+                data = response.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise ValueError("Respuesta demasiado grande")
+                return data.decode(response.headers.get_content_charset() or "utf-8", errors="replace")
+        finally:
+            time.sleep(self.delay)
+
+    def get(self, url):
+        if not self.robots.can_fetch(USER_AGENT, url):
+            raise PermissionError(f"robots.txt no permite {url}")
+        return self._fetch(url)
+
+
+def format_time(dt):
+    return dt.astimezone(TZ).strftime("%Y%m%d%H%M%S %z")
+
+
+def build_xml(channels, programmes, logos):
+    tv = ET.Element("tv", {"generator-info-name": "OneTV-EPG",
+                           "source-info-name": "Sincroguía TV",
+                           "source-info-url": CATALOG})
+    for channel in channels:
+        node = ET.SubElement(tv, "channel", {"id": channel["id"]})
+        ET.SubElement(node, "display-name", {"lang": "es"}).text = channel["name"]
+        if channel["catalog_name"] != channel["name"]:
+            ET.SubElement(node, "display-name", {"lang": "es"}).text = channel["catalog_name"]
+        if logos.get(channel["id"]):
+            ET.SubElement(node, "icon", {"src": logos[channel["id"]]})
+    for event in sorted(programmes, key=lambda p: (p["channel"], p["start"])):
+        node = ET.SubElement(tv, "programme", dict(channel=event["channel"],
+                              start=format_time(event["start"]), stop=format_time(event["stop"])))
+        ET.SubElement(node, "title", {"lang": "es"}).text = event["title"]
+        for kind, url in event["images"]:
+            attrs = {"src": url}
+            if kind in ("poster", "fanart"):
+                attrs["type"] = kind
+                attrs["orient"] = "P" if kind == "poster" else "L"
+            ET.SubElement(node, "icon", attrs)
+    ET.indent(tv, space="  ")
+    return ET.tostring(tv, encoding="utf-8", xml_declaration=True)
+
+
+def due(output, now):
+    try:
+        last = datetime.fromisoformat(json.loads((output / "status.json").read_text())["started_utc"])
+        return now - last >= INTERVAL
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+
+
+def atomic_write(path, data):
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_bytes(data)
+    temporary.replace(path)
+
+
+def run(output, force=False):
+    started = datetime.now(timezone.utc)
+    if not force and not due(output, started):
+        print("Todavía no han transcurrido 23 horas; se conserva el XML anterior.")
+        return
+    fetcher = Fetcher()
+    channels = discover_channels(fetcher.get(CATALOG))
+    if len(channels) < 40:
+        raise RuntimeError(f"Catálogo anormalmente pequeño ({len(channels)}); se conserva el anterior")
+    programmes, logos, active, errors = [], {}, [], []
+    for ch in channels:
+        try:
+            logo, events = parse_schedule(fetcher.get(ch["url"]), ch)
+            if not events:
+                errors.append(ch["slug"] + ": sin programas")
+                continue
+            active.append(ch)
+            programmes.extend(events)
+            if logo:
+                logos[ch["id"]] = logo
+            print(f"{ch['slug']}: {len(events)} programas", flush=True)
+        except (urllib.error.HTTPError, PermissionError) as error:
+            if isinstance(error, PermissionError) or error.code in (401, 403, 429):
+                raise RuntimeError("Acceso denegado o limitado; se detiene la extracción") from error
+            errors.append(ch["slug"] + ": " + str(error))
+        except (OSError, ValueError) as error:
+            errors.append(ch["slug"] + ": " + str(error))
+    counts = {kind: sum(any(k == kind for k, _ in p["images"]) for p in programmes)
+              for kind in ("poster", "fanart")}
+    if len(active) < max(30, len(channels) // 2) or not programmes or not all(counts.values()):
+        raise RuntimeError(f"Extracción incompleta ({len(active)}/{len(channels)}, imágenes {counts}); no se reemplaza el XML")
+    # Keep previously valid output if a widespread outage reduces channel coverage.
+    try:
+        previous = json.loads((output / "status.json").read_text())
+        if len(active) < previous["channels_with_programmes"] * 0.8:
+            raise RuntimeError("La cobertura ha caído más del 20%; no se reemplaza la guía")
+    except FileNotFoundError:
+        pass
+    payload = build_xml(active, programmes, logos)
+    ET.fromstring(payload)
+    compressed = gzip.compress(payload, mtime=0)
+    assert gzip.decompress(compressed) == payload
+    status = {"started_utc": started.isoformat(), "updated_utc": datetime.now(timezone.utc).isoformat(),
+              "catalog_channels": len(channels), "channels_with_programmes": len(active),
+              "programmes": len(programmes), "poster_programmes": counts["poster"],
+              "fanart_programmes": counts["fanart"],
+              "both_programmes": sum({k for k, _ in p["images"]} >= {"poster", "fanart"} for p in programmes),
+              "errors": errors}
+    output.mkdir(parents=True, exist_ok=True)
+    atomic_write(output / "epg.xml", payload)
+    atomic_write(output / "epg.xml.gz", compressed)
+    atomic_write(output / "status.json", (json.dumps(status, ensure_ascii=False, indent=2) + "\n").encode())
+    print(json.dumps({k: v for k, v in status.items() if k != "errors"}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=BASE / "output")
+    parser.add_argument("--force", action="store_true", help="Ignorar el intervalo de 23 horas")
+    args = parser.parse_args()
+    try:
+        run(args.output, args.force)
+    except Exception as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        sys.exit(1)
