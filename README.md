@@ -41,18 +41,22 @@ La IP debe pertenecer al equipo que ejecuta el script; no abras el puerto
 en el router ni expongas el servidor a Internet. El servidor comprueba cada
 15 minutos si han transcurrido 23 horas y reintenta si la extracción falla.
 
-## Automatización pública (solo con autorización expresa)
+## Automatización privada en GitHub
 
-La acción de GitHub ejecuta las pruebas en cada cambio. La publicación queda
-desactivada salvo que el propietario del repositorio configure la variable
-`SINCROGUIA_PUBLICATION_AUTHORIZED` a `true` tras obtener la autorización.
-Una ejecución programada comprueba cada hora si han pasado 23 horas desde la
-última extracción válida. Los horarios de GitHub Actions pueden retrasarse.
-También puede iniciarse manualmente con la opción de forzar la actualización.
+La acción solo publica si el repositorio es privado y se ejecuta en main.
+Comprueba cada hora si han pasado 23 horas desde la última extracción válida.
+GitHub Actions puede retrasar sus horarios. También puede iniciarse manualmente
+con la opción de forzar la actualización. Mantén el repositorio privado: ponerlo
+público expondría también los ficheros generados en su historial.
 
-Una vez que se publique un fichero válido, la URL directa será:
-`https://raw.githubusercontent.com/Ayanabyte/OneTV-EPG/main/output/epg.xml.gz`.
-No requiere GitHub Pages.
+Cuando la primera extracción termine correctamente, la dirección estable es:
+
+`https://api.github.com/repos/Ayanabyte/OneTV-EPG/contents/output/epg.xml.gz?ref=main`
+
+El cliente debe enviar `Accept: application/vnd.github.raw+json` y
+`Authorization: Bearer TOKEN`. Crea un token fine-grained limitado a este
+repositorio con Contents: read-only. No incluyas el token en la URL ni en
+el código. No requiere GitHub Pages ni un servidor local.
 
 En One.tv: añadir la URL como EPG de TV, habilitar Póster y Fanart y elegir la
 fuente de imágenes en TDT o en cada lista IPTV. Puede dejarse desactivada la
