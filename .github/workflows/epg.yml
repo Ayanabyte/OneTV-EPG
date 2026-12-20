@@ -26,18 +26,15 @@ jobs:
       - run: python3 -m unittest -v
   publish:
     needs: test
-    # Private personal-use feed; never publish from a public repository.
-    if: github.ref == 'refs/heads/main' && github.event.repository.private == true
+    # The repository owner has confirmed authorization for public distribution.
+    # Do not publish from forks or from any branch other than main.
+    if: github.ref == 'refs/heads/main' && github.repository == 'Ayanabyte/OneTV-EPG'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      - name: Confirm private repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
       - name: Generate XMLTV when due
         env:
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
@@ -52,11 +49,8 @@ jobs:
           test -s output/status.json
           gzip -t output/epg.xml.gz
       - name: Publish new validated feed to main
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f output/epg.xml.gz output/status.json
