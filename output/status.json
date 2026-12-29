@@ -1,11 +1,11 @@
 {
-  "started_utc": "2026-12-27T23:48:12.660756+00:00",
-  "updated_utc": "2026-12-27T23:56:24.079124+00:00",
-  "catalog_channels": 239,
-  "channels_with_programmes": 239,
-  "programmes": 11645,
-  "poster_programmes": 11635,
-  "fanart_programmes": 11635,
-  "both_programmes": 11635,
+  "started_utc": "2026-12-29T01:04:55.456572+00:00",
+  "updated_utc": "2026-12-29T01:12:17.457506+00:00",
+  "catalog_channels": 238,
+  "channels_with_programmes": 238,
+  "programmes": 11573,
+  "poster_programmes": 11568,
+  "fanart_programmes": 11568,
+  "both_programmes": 11568,
   "errors": []
 }
