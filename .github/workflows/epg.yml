@@ -35,6 +35,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 20
       - name: Generate XMLTV when due
         env:
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}

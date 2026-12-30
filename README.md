@@ -5,7 +5,9 @@ Lee el catálogo de canales de Sincroguía dinámicamente; conserva los identifi
 de los 46 canales originales para los que sigue existiendo el mismo slug. Los demás
 canales reciben un identificador estable derivado de su slug. Extrae los enlaces a
 las dos imágenes cuando existen y las fechas exactas de inicio y fin. No aloja
-los archivos de imagen ni copia sinopsis.
+los archivos de imagen ni copia sinopsis. Incluye un índice auxiliar de imágenes
+generales de los últimos 14 días; únicamente se consideran estables las URLs
+idénticas observadas en fechas de emisión distintas. No añade emisiones falsas.
 
 ## Derechos y uso
 

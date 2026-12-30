@@ -3,10 +3,10 @@ import json
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
-from build_epg import discover_channels, parse_schedule, build_xml, due, run, TZ
+from build_epg import discover_channels, parse_schedule, build_xml, due, run, TZ, update_artwork_history
 
 CATALOG = '''<div id="channel-grid">
 <a href="/programacion/la-1" title="Programación La 1">La 1</a>
@@ -48,6 +48,21 @@ class TestEpg(unittest.TestCase):
         root = ET.fromstring(gzip.decompress(gzip.compress(xml)))
         self.assertEqual(root.find("programme/title").text, "Programa & Cine")
         self.assertEqual([x.attrib.get("type") for x in root.findall("programme")[0].findall("icon")], ["poster", "fanart"])
+
+    def test_generic_art_requires_stable_images_across_days(self):
+        def root(day, picture):
+            return ET.fromstring(f'<tv><channel id="a"/><programme channel="a" start="{day}190000 +0100"><title>Beta Podcast</title><icon type="fanart" src="https://example.org/{picture}.jpg"/></programme></tv>')
+        today = date(2026, 12, 30)
+        previous = update_artwork_history(root("20261228", "same"), None, today)
+        current = update_artwork_history(root("20261229", "same"), previous, today)
+        article = current.find("programme-artwork")
+        self.assertEqual(article.get("title"), "betapodcast")
+        self.assertNotEqual(article.get("first"), article.get("last"))
+        missing = update_artwork_history(ET.fromstring('<tv><channel id="a"/></tv>'), current, today)
+        self.assertEqual(len(missing.findall("programme")), 0)
+        self.assertEqual(missing.find("programme-artwork").get("fanart"), "https://example.org/same.jpg")
+        changed = update_artwork_history(root("20261230", "other"), current, today)
+        self.assertEqual(changed.find("programme-artwork").get("first"), changed.find("programme-artwork").get("last"))
 
     def test_missing_data_does_not_invent_programmes(self):
         self.assertEqual(parse_schedule("<html>empty</html>", CHANNEL), ("", []))

@@ -10,14 +10,16 @@ import gzip
 import json
 import re
 import sys
+import subprocess
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.robotparser
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -261,6 +263,110 @@ def build_xml(channels, programmes, logos):
     return ET.tostring(tv, encoding="utf-8", xml_declaration=True)
 
 
+
+# Separate generic images from schedule rows. Only an identical URL pair observed
+# on different broadcast dates is eligible for title-only fallback in One.tv.
+# This never creates an artificial programme or invents an episode.
+def artwork_key(channel, title):
+    normalized = unicodedata.normalize("NFD", title).lower()
+    return channel, "".join(c for c in normalized if c.isalnum())
+
+
+def update_artwork_history(root, previous, today):
+    cutoff = today - timedelta(days=14)
+    limit = today + timedelta(days=3)
+    records = {}
+    if previous is not None:
+        for node in previous.findall("programme-artwork"):
+            a = dict(node.attrib)
+            try:
+                first, last = date.fromisoformat(a["first"]), date.fromisoformat(a["last"])
+                if cutoff <= last <= limit and first <= last and a.get("channel") and a.get("title"):
+                    records[artwork_key(a["channel"], a["title"])] = a
+            except (KeyError, ValueError):
+                continue
+    days = {}
+    for p in root.findall("programme"):
+        title = p.findtext("title", "").strip()
+        channel = p.get("channel", "")
+        try:
+            day = datetime.strptime(p.get("start", "")[:8], "%Y%m%d").date()
+        except ValueError:
+            continue
+        if not title or not channel or not cutoff <= day <= limit:
+            continue
+        images = {i.get("type"): image_url(i.get("src", "")) for i in p.findall("icon")}
+        pair = (images.get("poster", ""), images.get("fanart", ""))
+        if not any(pair):
+            continue
+        key = artwork_key(channel, title)
+        days.setdefault((key, day), set()).add(pair)
+    # Contradictory artwork on a single date invalidates the historical generic
+    # candidate; changed artwork must be observed again on another date.
+    for (key, day), pairs in sorted(days.items(), key=lambda item: item[0][1]):
+        previous_row = records.get(key)
+        if previous_row and day < date.fromisoformat(previous_row["last"]):
+            continue
+        if len(pairs) != 1:
+            records.pop(key, None)
+            continue
+        poster, fanart = next(iter(pairs))
+        same = previous_row and (previous_row.get("poster", ""), previous_row.get("fanart", "")) == (poster, fanart)
+        day_text = day.isoformat()
+        records[key] = {"channel": key[0], "title": key[1],
+                        "poster": poster, "fanart": fanart,
+                        "first": previous_row["first"] if same else day_text, "last": day_text}
+    for node in root.findall("programme-artwork"):
+        root.remove(node)
+    active_channels = {node.get("id") for node in root.findall("channel")}
+    rows = [r for r in records.values() if r["channel"] in active_channels and r["title"]]
+    for a in sorted(rows, key=lambda a: (a["last"], a["channel"], a["title"]), reverse=True)[:20000]:
+        ET.SubElement(root, "programme-artwork", a)
+    return root
+
+
+def add_artwork_history(payload, output, today):
+    root = ET.fromstring(payload)
+    previous = None
+    try:
+        previous = ET.fromstring(gzip.decompress((output / "epg.xml.gz").read_bytes()))
+    except (OSError, ET.ParseError):
+        pass
+    if previous is not None and not previous.findall("programme-artwork"):
+        previous = update_artwork_history(previous, None, today)
+    update_artwork_history(root, previous, today)
+    ET.indent(root, space="  ")
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def seed_artwork_history(output, today):
+    """Upgrade an existing XML without changing its schedule or refresh timestamps."""
+    path = output / "epg.xml.gz"
+    try:
+        root = ET.fromstring(gzip.decompress(path.read_bytes()))
+    except (OSError, ET.ParseError):
+        return
+    if root.findall("programme-artwork"):
+        return
+    previous = None
+    try:
+        commits = subprocess.check_output(
+            ["git", "-C", str(BASE), "log", "-n", "8", "--format=%H", "--", "output/epg.xml.gz"],
+            text=True, timeout=15).splitlines()
+        for commit in reversed(commits):
+            data = subprocess.check_output(
+                ["git", "-C", str(BASE), "show", commit + ":output/epg.xml.gz"], timeout=15)
+            historical = ET.fromstring(gzip.decompress(data))
+            previous = update_artwork_history(historical, previous, today)
+    except (OSError, subprocess.SubprocessError, ET.ParseError):
+        pass
+    update_artwork_history(root, previous, today)
+    ET.indent(root, space="  ")
+    payload = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    atomic_write(path, gzip.compress(payload, mtime=0))
+    print("Catálogo histórico de imágenes incorporado sin modificar los horarios.", flush=True)
+
+
 def due(output, now):
     try:
         last = datetime.fromisoformat(json.loads((output / "status.json").read_text())["started_utc"])
@@ -277,6 +383,7 @@ def atomic_write(path, data):
 
 def run(output, force=False):
     started = datetime.now(timezone.utc)
+    seed_artwork_history(output, started.astimezone(TZ).date())
     if not force and not due(output, started):
         print("Todavía no han transcurrido 23 horas; se conserva el XML anterior.")
         return
@@ -313,7 +420,7 @@ def run(output, force=False):
             raise RuntimeError("La cobertura ha caído más del 20%; no se reemplaza la guía")
     except FileNotFoundError:
         pass
-    payload = build_xml(active, programmes, logos)
+    payload = add_artwork_history(build_xml(active, programmes, logos), output, started.astimezone(TZ).date())
     ET.fromstring(payload)
     compressed = gzip.compress(payload, mtime=0)
     assert gzip.decompress(compressed) == payload
