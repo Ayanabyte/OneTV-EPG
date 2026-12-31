@@ -1,11 +1,15 @@
 {
-  "started_utc": "2026-12-31T07:56:55.961192+00:00",
-  "updated_utc": "2026-12-31T08:06:19.306875+00:00",
+  "schema_version": 2,
+  "episode_programmes": 3504,
+  "episode_title_programmes": 4110,
+  "category_programmes": 11819,
+  "started_utc": "2026-12-31T19:34:21.032738+00:00",
+  "updated_utc": "2026-12-31T19:42:38.052917+00:00",
   "catalog_channels": 240,
   "channels_with_programmes": 240,
-  "programmes": 11882,
-  "poster_programmes": 11882,
-  "fanart_programmes": 11882,
-  "both_programmes": 11882,
+  "programmes": 11819,
+  "poster_programmes": 11819,
+  "fanart_programmes": 11819,
+  "both_programmes": 11819,
   "errors": []
 }
