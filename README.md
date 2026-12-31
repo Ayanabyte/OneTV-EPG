@@ -1,11 +1,10 @@
 # OneTV-EPG
 
-Herramienta para generar una fuente XMLTV de imágenes de programación para One.tv.
+Herramienta para generar una fuente XMLTV de programación, episodios e imágenes para One.tv.
 Lee el catálogo de canales de Sincroguía dinámicamente; conserva los identificadores
 de los 46 canales originales para los que sigue existiendo el mismo slug. Los demás
 canales reciben un identificador estable derivado de su slug. Extrae los enlaces a
-las dos imágenes cuando existen y las fechas exactas de inicio y fin. No aloja
-los archivos de imagen ni copia sinopsis. Incluye un índice auxiliar de imágenes
+las dos imágenes cuando existen y las fechas exactas de inicio y fin. Conserva cada emisión por separado y añade `sub-title`, `category` y `episode-num` (`xmltv_ns`, índices desde cero) cuando la fuente aporta esos datos. No inventa números cuando faltan. No aloja los archivos de imagen ni copia sinopsis: el texto de la parrilla puede ser general de la serie en lugar de la sinopsis de un capítulo. Los identificadores de episodio permiten a One.tv buscar esa sinopsis en sus proveedores de metadatos. Incluye un índice auxiliar de imágenes
 generales de los últimos 14 días; únicamente se consideran estables las URLs
 idénticas observadas en fechas de emisión distintas. No añade emisiones falsas.
 
@@ -28,7 +27,7 @@ python3 build_epg.py --output output
 ```
 
 Genera `output/epg.xml`, `output/epg.xml.gz` y `output/status.json`.
-El intervalo mínimo entre extracciones correctas es de 23 horas.
+El intervalo mínimo entre extracciones correctas es de 23 horas, salvo un cambio de versión del esquema. `status.json` informa del número de emisiones con temporada/episodio, título de capítulo y categoría.
 Las actualizaciones incompletas no sustituyen el último fichero válido.
 
 Para servirlo a One.tv desde un ordenador o dispositivo que permanezca encendido
@@ -61,6 +60,6 @@ No requiere GitHub Pages, token ni un servidor local.
 
 En One.tv: añadir la URL como EPG de TV, habilitar Póster y Fanart y elegir la
 fuente de imágenes en TDT o en cada lista IPTV. Puede dejarse desactivada la
-programación y las descripciones si ya se usa otra guía.
+programación y las descripciones si ya se usa otra guía. Si la TDT agrupa varios capítulos en un único bloque, elegir Sincroguía como fuente de programación de ese canal permite mostrar las emisiones individuales cuando están disponibles.
 
 Las pruebas usan datos sintéticos, sin copiar contenidos del sitio.

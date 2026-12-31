@@ -1,4 +1,4 @@
-"""Generate a personal XMLTV artwork feed from the public Sincroguía schedule.
+"""Generate an XMLTV programme and artwork feed from the public Sincroguía schedule.
 
 Only publish the resulting data with the source owner's express authorization.
 No image binaries are copied or rehosted. Only the original image URLs are kept.
@@ -29,6 +29,7 @@ ORIGIN = "https://sincroguia-tv.expansion.com"
 CATALOG = ORIGIN + "/programacion-tv-canales"
 TZ = ZoneInfo("Europe/Madrid")
 INTERVAL = timedelta(hours=23)
+SCHEMA_VERSION = 2
 USER_AGENT = "OneTV-EPG/1.0 (personal XMLTV artwork reader)"
 VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
 PLACEHOLDER = re.compile(r"sincroguia_sinfoto|no[-_]?image|placeholder", re.I)
@@ -175,6 +176,41 @@ def parse_timestamp(node):
         return None
 
 
+# The channel listing has two distinct fields: m-program__name (series)
+# and m-program__title (episode). Older pages used a heading with the latter
+# class for the programme itself, so prefer the explicit name.
+EPISODE_LABEL = re.compile(
+    r"^\s*(?:T\s*(?P<season>\d{1,4}))?\s*(?:[.·]\s*)?"
+    r"(?:E\s*(?P<episode>\d{1,6}))?\s*(?:(?:\||[-–:])\s*(?P<subtitle>.*))?\s*$",
+    re.IGNORECASE,
+)
+
+
+def episode_fields(event, name_node):
+    label = event.first(lambda n: n.has("m-program__title") and n is not name_node
+                        and n.tag not in ("h1", "h2"))
+    if label is None:
+        return {}
+    raw = clean(label.text())
+    match = EPISODE_LABEL.fullmatch(raw)
+    if not match or not (match["season"] or match["episode"]):
+        # A distinct chapter title may be supplied without numbering.
+        # Avoid treating unparsed numbering or placeholders as chapter titles.
+        if raw and not re.match(r"^\.?\s*[TE]\s*\d", raw, re.I) and raw not in ("-", "...", "…"):
+            return {"subtitle": raw.lstrip("| ").strip()}
+        return {}
+    season = int(match["season"]) if match["season"] else None
+    episode = int(match["episode"]) if match["episode"] else None
+    result = {}
+    if season is not None and season > 0:
+        result["season"] = season
+    if episode is not None and episode > 0:
+        result["episode"] = episode
+    if match["subtitle"]:
+        result["subtitle"] = clean(match["subtitle"])
+    return result
+
+
 def parse_schedule(html, channel):
     root = Document(html).root
     scope = root.first(lambda n: n.attrs.get("id") == "eventListContainer")
@@ -185,17 +221,26 @@ def parse_schedule(html, channel):
     for event in scope.walk():
         if not event.has("m-program"):
             continue
-        title = event.first(lambda n: n.has("m-program__title") or n.has("m-program__name"))
+        name_node = event.first(lambda n: n.has("m-program__name"))
+        title_node = name_node or event.first(lambda n: n.has("m-program__title") and n.tag in ("h1", "h2", "h3"))
+        if title_node is None:
+            continue
+        category_node = event.first(lambda n: n.has("m-program__category"))
         start = parse_timestamp(event.first(lambda n: n.attrs.get("itemprop") == "startDate"))
         stop = parse_timestamp(event.first(lambda n: n.attrs.get("itemprop") == "endDate"))
-        if not title or not start or not stop or stop <= start:
+        if not start or not stop or stop <= start:
             continue
-        title = clean(title.text())
+        title = clean(title_node.text())
         if not title or start in seen:
             continue
         seen.add(start)
-        events.append({"channel": channel["id"], "title": title, "start": start,
-                       "stop": stop, "images": get_images(event)})
+        row = {"channel": channel["id"], "title": title, "start": start,
+               "stop": stop, "images": get_images(event)}
+        if name_node is not None:
+            row.update(episode_fields(event, name_node))
+        if category_node is not None:
+            row["category"] = clean(category_node.text())
+        events.append(row)
     events.sort(key=lambda event: event["start"])
     icon = root.first(lambda n: n.tag == "img" and "/channels/" in n.attrs.get("src", ""))
     return image_url(icon.attrs.get("src", "")) if icon else "", events
@@ -253,12 +298,21 @@ def build_xml(channels, programmes, logos):
         node = ET.SubElement(tv, "programme", dict(channel=event["channel"],
                               start=format_time(event["start"]), stop=format_time(event["stop"])))
         ET.SubElement(node, "title", {"lang": "es"}).text = event["title"]
+        if event.get("subtitle"):
+            ET.SubElement(node, "sub-title", {"lang": "es"}).text = event["subtitle"]
+        if event.get("category"):
+            ET.SubElement(node, "category", {"lang": "es"}).text = event["category"]
         for kind, url in event["images"]:
             attrs = {"src": url}
             if kind in ("poster", "fanart"):
                 attrs["type"] = kind
                 attrs["orient"] = "P" if kind == "poster" else "L"
             ET.SubElement(node, "icon", attrs)
+        season, episode = event.get("season"), event.get("episode")
+        if season is not None or episode is not None:
+            # XMLTV uses zero-based coordinates, unlike the website.
+            ns = f"{season - 1 if season is not None else ''}.{episode - 1 if episode is not None else ''}."
+            ET.SubElement(node, "episode-num", {"system": "xmltv_ns"}).text = ns
     ET.indent(tv, space="  ")
     return ET.tostring(tv, encoding="utf-8", xml_declaration=True)
 
@@ -368,8 +422,12 @@ def seed_artwork_history(output, today):
 
 
 def due(output, now):
+    """Refresh immediately after a schema upgrade, otherwise once every 23 hours."""
     try:
-        last = datetime.fromisoformat(json.loads((output / "status.json").read_text())["started_utc"])
+        status = json.loads((output / "status.json").read_text())
+        if status.get("schema_version") != SCHEMA_VERSION:
+            return True
+        last = datetime.fromisoformat(status["started_utc"])
         return now - last >= INTERVAL
     except (OSError, ValueError, KeyError, TypeError):
         return True
@@ -413,6 +471,13 @@ def run(output, force=False):
               for kind in ("poster", "fanart")}
     if len(active) < max(30, len(channels) // 2) or not programmes or not all(counts.values()):
         raise RuntimeError(f"Extracción incompleta ({len(active)}/{len(channels)}, imágenes {counts}); no se reemplaza el XML")
+    editorial_counts = {
+        "episode_programmes": sum("season" in p or "episode" in p for p in programmes),
+        "episode_title_programmes": sum(bool(p.get("subtitle")) for p in programmes),
+        "category_programmes": sum(bool(p.get("category")) for p in programmes),
+    }
+    if not all(editorial_counts.values()):
+        raise RuntimeError(f"No se han encontrado campos editoriales ({editorial_counts}); se conserva el XML anterior")
     # Keep previously valid output if a widespread outage reduces channel coverage.
     try:
         previous = json.loads((output / "status.json").read_text())
@@ -424,7 +489,9 @@ def run(output, force=False):
     ET.fromstring(payload)
     compressed = gzip.compress(payload, mtime=0)
     assert gzip.decompress(compressed) == payload
-    status = {"started_utc": started.isoformat(), "updated_utc": datetime.now(timezone.utc).isoformat(),
+    status = {"schema_version": SCHEMA_VERSION,
+              **editorial_counts,
+              "started_utc": started.isoformat(), "updated_utc": datetime.now(timezone.utc).isoformat(),
               "catalog_channels": len(channels), "channels_with_programmes": len(active),
               "programmes": len(programmes), "poster_programmes": counts["poster"],
               "fanart_programmes": counts["fanart"],
